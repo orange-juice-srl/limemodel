@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>lime</title>
+    <style>
+      :root { color-scheme: light dark; --lime: #6fbf2a; }
+      body { font: 13px/1.45 system-ui, sans-serif; margin: 0; width: 340px; }
+      header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid #8884; }
+      h1 { font-size: 15px; margin: 0; } h1 span { color: var(--lime); }
+      main { padding: 12px 14px; display: grid; gap: 10px; }
+      button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #8886; background: transparent; cursor: pointer; }
+      button.primary { background: var(--lime); border-color: var(--lime); color: #102000; }
+      textarea, select { font: inherit; width: 100%; box-sizing: border-box; border-radius: 6px; border: 1px solid #8886; padding: 6px; background: transparent; color: inherit; }
+      textarea { min-height: 70px; resize: vertical; }
+      .row { display: flex; gap: 8px; align-items: center; }
+      .muted { opacity: .7; } .hidden { display: none !important; }
+      pre { white-space: pre-wrap; word-break: break-word; background: #8881; padding: 8px; border-radius: 6px; margin: 0; max-height: 160px; overflow: auto; }
+      .verdict { font-weight: 600; }
+      .ALLOW { color: #3a9b2a; } .MASK { color: #b38600; } .ROUTE_HUMAN { color: #d26b00; } .BLOCK { color: #d33; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1><span>●</span> lime</h1>
+      <span id="status" class="muted">…</span>
+    </header>
+    <main>
+      <div id="signed-out" class="hidden">
+        <p class="muted">Sign in to protect pastes into AI tools.</p>
+        <button id="login" class="primary">Sign in</button>
+      </div>
+      <div id="signed-in" class="hidden" style="display: grid; gap: 10px">
+        <label class="row"><input type="checkbox" id="protection" /> Paste protection on AI sites</label>
+        <textarea id="input" placeholder="Paste text to check what lime would send…"></textarea>
+        <div class="row">
+          <select id="destination">
+            <option value="external_llm">External LLM</option>
+            <option value="third_party_api">Third-party API</option>
+            <option value="internal_db">Internal DB</option>
+            <option value="user_ui">User UI</option>
+          </select>
+          <button id="check" class="primary">Check</button>
+        </div>
+        <div id="result" class="hidden" style="display: grid; gap: 6px">
+          <div><span id="verdict" class="verdict"></span> <span id="risk" class="muted"></span></div>
+          <pre id="sanitized"></pre>
+          <button id="reveal">Reveal placeholders</button>
+          <pre id="revealed" class="hidden"></pre>
+        </div>
+        <button id="logout">Sign out</button>
+      </div>
+      <p id="error" class="hidden" role="alert" style="color: #d33; margin: 0"></p>
+    </main>
+    <script type="module" src="/src/popup.ts"></script>
+  </body>
+</html>
