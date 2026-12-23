@@ -38,7 +38,7 @@ export function createApp(deps: AppDeps): App {
   const sealer = new DataSealer(config.dataEncryptionKey);
   const sessions = new SessionManager(config.session, store, sealer, deps.now);
   const vault = new RedactionVault(store, sealer, config.redactionTtlSeconds);
-  const oidc = new OidcClient(config.oidc, config.callbackUrl, deps.fetch);
+  const oidc = config.oidc ? new OidcClient(config.oidc, config.callbackUrl, deps.fetch) : null;
   const pipeline = new InspectionPipeline(vault, classifier);
   const sessionGuard = requireSession(sessions);
 
@@ -73,7 +73,7 @@ export function createApp(deps: AppDeps): App {
     rateLimit({ windowMs: 60_000, limit, standardHeaders: "draft-7", legacyHeaders: false });
 
   app.get("/healthz", (_req, res) => {
-    res.json({ status: "ok" });
+    res.json({ status: "ok", auth: oidc ? "configured" : "not_configured" });
   });
 
   app.use("/auth", limiter(60), authRouter({ config, store, oidc, sessions, vault, requireSession: sessionGuard }));

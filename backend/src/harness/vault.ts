@@ -41,33 +41,42 @@ export class RedactionVault {
 
   /**
    * Assign (or reuse) placeholders for each item. Returns itemKey -> placeholder.
-   * Serialised per conversation so counters never race.
+   * Uses optimistic concurrency so counters never race, even across instances.
    */
   async assign(authSessionId: string, conversationId: string, items: VaultItem[]): Promise<Map<string, string>> {
     const key = this.key(authSessionId, conversationId);
+    // In-process lock avoids self-contention; the versioned write makes it safe across instances.
     return this.withLock(key, async () => {
-      const rec: VaultRecord = (await this.store.get<VaultRecord>(key)) ?? { counters: {}, entries: {}, index: {} };
-      const out = new Map<string, string>();
-      for (const item of items) {
-        const k = itemKey(item);
-        if (out.has(k)) continue;
-        const fp = this.sealer.fingerprint(k);
-        let placeholder = rec.index[fp];
-        if (!placeholder) {
-          if (Object.keys(rec.entries).length >= MAX_ENTRIES_PER_CONVERSATION) {
-            throw new Error("redaction vault capacity exceeded for conversation");
-          }
-          const n = (rec.counters[item.category] ?? 0) + 1;
-          rec.counters[item.category] = n;
-          placeholder = `[${item.category}_${n}]`;
-          rec.index[fp] = placeholder;
-          rec.entries[placeholder] = { c: item.category, v: this.sealer.seal(item.value, `${key}|${placeholder}`) };
-        }
-        out.set(k, placeholder);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const current = await this.store.getVersioned<VaultRecord>(key);
+        const rec: VaultRecord = current?.value ?? { counters: {}, entries: {}, index: {} };
+        const out = this.assignInto(rec, key, items);
+        if (await this.store.setIfVersion(key, rec, this.ttlSeconds, current?.version ?? null)) return out;
       }
-      await this.store.set(key, rec, this.ttlSeconds); // sliding expiry
-      return out;
+      throw new Error("redaction vault write conflict");
     });
+  }
+
+  private assignInto(rec: VaultRecord, key: string, items: VaultItem[]): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const item of items) {
+      const k = itemKey(item);
+      if (out.has(k)) continue;
+      const fp = this.sealer.fingerprint(k);
+      let placeholder = rec.index[fp];
+      if (!placeholder) {
+        if (Object.keys(rec.entries).length >= MAX_ENTRIES_PER_CONVERSATION) {
+          throw new Error("redaction vault capacity exceeded for conversation");
+        }
+        const n = (rec.counters[item.category] ?? 0) + 1;
+        rec.counters[item.category] = n;
+        placeholder = `[${item.category}_${n}]`;
+        rec.index[fp] = placeholder;
+        rec.entries[placeholder] = { c: item.category, v: this.sealer.seal(item.value, `${key}|${placeholder}`) };
+      }
+      out.set(k, placeholder);
+    }
+    return out;
   }
 
   /** Resolve placeholders in `text` for a caller allowed to see `allowed` categories. */

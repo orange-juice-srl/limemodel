@@ -13,12 +13,20 @@ export interface KeyValueStore {
   delete(key: string): Promise<void>;
   /** Delete every key starting with `prefix`; returns the count removed. */
   deleteByPrefix(prefix: string): Promise<number>;
+  /** Read a value with its version, for optimistic concurrency (Redis: WATCH). */
+  getVersioned<T>(key: string): Promise<{ value: T; version: number } | undefined>;
+  /**
+   * Write only if the stored version still equals `expectedVersion`
+   * (`null` = the key must be absent or expired). Returns false on conflict.
+   */
+  setIfVersion<T>(key: string, value: T, ttlSeconds: number, expectedVersion: number | null): Promise<boolean>;
   close(): Promise<void>;
 }
 
 interface Entry {
   json: string;
   expiresAt: number;
+  version: number;
 }
 
 export class MemoryTtlStore implements KeyValueStore {
@@ -41,7 +49,20 @@ export class MemoryTtlStore implements KeyValueStore {
   async set<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
     if (!(ttlSeconds > 0)) throw new Error("ttlSeconds must be > 0");
     // Store serialised copies so callers can never mutate stored state by reference.
-    this.map.set(key, { json: JSON.stringify(value), expiresAt: this.now() + ttlSeconds * 1000 });
+    const version = (this.live(key)?.version ?? 0) + 1;
+    this.map.set(key, { json: JSON.stringify(value), expiresAt: this.now() + ttlSeconds * 1000, version });
+  }
+
+  async getVersioned<T>(key: string): Promise<{ value: T; version: number } | undefined> {
+    const entry = this.live(key);
+    return entry ? { value: JSON.parse(entry.json) as T, version: entry.version } : undefined;
+  }
+
+  async setIfVersion<T>(key: string, value: T, ttlSeconds: number, expectedVersion: number | null): Promise<boolean> {
+    const current = this.live(key)?.version ?? null;
+    if (current !== expectedVersion) return false;
+    await this.set(key, value, ttlSeconds);
+    return true;
   }
 
   async take<T>(key: string): Promise<T | undefined> {

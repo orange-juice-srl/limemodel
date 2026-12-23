@@ -155,3 +155,22 @@ describe("requireSession, refresh and logout", () => {
     expect(after.status).toBe(401);
   });
 });
+
+describe("without an identity provider", () => {
+  it("answers 503 on /auth and still serves health", async () => {
+    const { testConfig } = await import("./helpers.js");
+    const config = testConfig({ OIDC_AUTHORIZATION_ENDPOINT: "", OIDC_TOKEN_ENDPOINT: "", OIDC_CLIENT_ID: "", OIDC_USERINFO_ENDPOINT: "" });
+    expect(config.oidc).toBeNull();
+    const { app } = buildTestApp({ config });
+    const res = await request(app).get("/auth/login").query({ redirect_uri: EXT_REDIRECT, state: "client-state-0123456789" });
+    expect(res.status).toBe(503);
+    expect(res.body.error).toBe("auth_not_configured");
+    expect((await request(app).get("/healthz")).body).toEqual({ status: "ok", auth: "not_configured" });
+  });
+
+  it("defaults PUBLIC_BASE_URL from Vercel's production domain", async () => {
+    const { testConfig } = await import("./helpers.js");
+    const config = testConfig({ PUBLIC_BASE_URL: "", VERCEL_PROJECT_PRODUCTION_URL: "lime.example.vercel.app" });
+    expect(config.callbackUrl).toBe("https://lime.example.vercel.app/auth/callback");
+  });
+});

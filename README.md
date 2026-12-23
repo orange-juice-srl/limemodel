@@ -92,13 +92,29 @@ Each line is checked against a strict Zod schema before it is written. Unknown k
 - **content.ts:** on configured AI sites, holds each paste and inspects it. `ALLOW` inserts the original text, `MASK` inserts the masked text, and `ROUTE_HUMAN` / `BLOCK` / any error hold the paste back and show a notice.
 - **popup:** sign in and out, a protection toggle, and a manual "check text" tool with a *Reveal placeholders* button.
 
-## Swapping in Redis
+## Storage
 
-All state goes through `KeyValueStore` (`backend/src/store/kvStore.ts`): `get`, `set` with TTL, `take` (GETDEL), `delete`, and `deleteByPrefix` (SCAN + DEL). Values are JSON. To move to Redis, implement that interface and pass it to `createApp`. The vault's per-conversation lock only works within one process; with several replicas, use a Lua script or `WATCH`/`MULTI` for `assign`.
+All state goes through `KeyValueStore` (`backend/src/store/kvStore.ts`): `get`, `set` with TTL, `take` (one-shot read), `delete`, `deleteByPrefix`, and a versioned read/write pair used for optimistic concurrency. Values are JSON.
+
+- **`DATABASE_URL` set:** `PostgresKvStore` (Neon serverless driver) keeps state in a `lime_kv` table that it creates itself. This is shared across instances, and the redaction vault's versioned writes keep placeholder numbering correct when several instances write at once.
+- **Unset:** `MemoryTtlStore`, fine for a single local process.
+- **Redis:** implement the same interface (`GETDEL`, `SCAN`+`DEL`, `WATCH`/`MULTI` for the versioned write) and wire it in `backend/src/server.ts`.
+
+## Deploying on Vercel
+
+`backend/` deploys as one Vercel Function (`backend/api/index.js`, using the compiled `dist/`). `backend/vercel.json` installs from the repo root (npm workspaces), builds `shared` and `backend`, and rewrites every path to the function. Set the Vercel project's root directory to `backend`.
+
+On Vercel:
+
+- `PUBLIC_BASE_URL` defaults to `https://$VERCEL_PROJECT_PRODUCTION_URL`.
+- Audit lines go to the Vercel log stream instead of a file.
+- Rate limits are counted per instance.
+
+Required env vars: `SESSION_JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `DATABASE_URL`, `TRUST_PROXY=1`. Sign-in stays off (`/auth/*` answers 503) until `OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT`, `OIDC_CLIENT_ID` (+ JWKS or userinfo) and `ALLOWED_EXTENSION_IDS` are set. Tier 2 needs `ANTHROPIC_API_KEY` (or `LLM_API_KEY`) and `CLASSIFIER_ENABLED=true`. Until then, escalations fail closed to `ROUTE_HUMAN`.
 
 ## Production notes
 
 - `NODE_ENV=production` requires an https `PUBLIC_BASE_URL` and `ALLOWED_EXTENSION_IDS`, and turns off localhost redirects.
 - Generate `SESSION_JWT_SECRET` (≥32 chars) and `DATA_ENCRYPTION_KEY` (32 bytes, base64) with `openssl rand`.
 - Set `TRUST_PROXY` behind a load balancer so rate limits see the real client IP.
-- The in-memory store loses sessions and redaction maps on restart and is not shared between replicas. Use Redis before running more than one instance.
+- Without `DATABASE_URL`, the in-memory store loses sessions and redaction maps on restart and is not shared between replicas. Set it before running more than one instance.

@@ -50,13 +50,13 @@ const EnvSchema = z
       .string()
       .refine((v) => Buffer.from(v, "base64").length === 32, "DATA_ENCRYPTION_KEY must be 32 bytes, base64-encoded"),
 
-    OIDC_AUTHORIZATION_ENDPOINT: z.string().url(),
-    OIDC_TOKEN_ENDPOINT: z.string().url(),
+    OIDC_AUTHORIZATION_ENDPOINT: optionalUrl,
+    OIDC_TOKEN_ENDPOINT: optionalUrl,
     OIDC_USERINFO_ENDPOINT: optionalUrl,
     OIDC_JWKS_URI: optionalUrl,
     OIDC_ISSUER: z.string().optional(),
     OIDC_REVOCATION_ENDPOINT: optionalUrl,
-    OIDC_CLIENT_ID: z.string().min(1),
+    OIDC_CLIENT_ID: z.string().optional(),
     OIDC_CLIENT_SECRET: z.string().optional(),
     OIDC_SCOPES: z.string().default("openid email profile offline_access"),
     OIDC_ROLE_CLAIM: z.string().default("lime_role"),
@@ -78,11 +78,21 @@ const EnvSchema = z
     REHYDRATE_POLICY: z.string().optional(),
     MAX_PAYLOAD_BYTES: z.coerce.number().int().min(1024).max(5 * 1024 * 1024).default(256 * 1024),
 
+    DATABASE_URL: z.string().optional(),
+
     AUDIT_LOG_PATH: z.string().default("./logs/audit.jsonl"),
     AUDIT_LOG_STDOUT: bool,
   })
   .superRefine((env, ctx) => {
-    if (!env.OIDC_USERINFO_ENDPOINT && !env.OIDC_JWKS_URI) {
+    const oidcCore = [env.OIDC_AUTHORIZATION_ENDPOINT, env.OIDC_TOKEN_ENDPOINT, env.OIDC_CLIENT_ID];
+    const authConfigured = oidcCore.every(Boolean);
+    if (!authConfigured && oidcCore.some(Boolean)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Set all of OIDC_AUTHORIZATION_ENDPOINT, OIDC_TOKEN_ENDPOINT and OIDC_CLIENT_ID, or none",
+      });
+    }
+    if (authConfigured && !env.OIDC_USERINFO_ENDPOINT && !env.OIDC_JWKS_URI) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Set OIDC_JWKS_URI (+ OIDC_ISSUER) to verify id_tokens, or OIDC_USERINFO_ENDPOINT",
@@ -95,10 +105,10 @@ const EnvSchema = z
       if (!env.PUBLIC_BASE_URL.startsWith("https://")) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "PUBLIC_BASE_URL must be https in production" });
       }
-      if (env.ALLOWED_EXTENSION_IDS.length === 0) {
+      if (authConfigured && env.ALLOWED_EXTENSION_IDS.length === 0) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "ALLOWED_EXTENSION_IDS is required in production",
+          message: "ALLOWED_EXTENSION_IDS is required in production once sign-in is configured",
         });
       }
     }
@@ -118,6 +128,7 @@ export interface Config {
     audience: string;
   };
   dataEncryptionKey: Buffer;
+  /** null until an identity provider is configured; /auth then answers 503. */
   oidc: {
     authorizationEndpoint: string;
     tokenEndpoint: string;
@@ -130,7 +141,8 @@ export interface Config {
     scopes: string;
     roleClaim: string;
     defaultRole: ActorRole;
-  };
+  } | null;
+  databaseUrl: string | undefined;
   redirects: {
     allowedExtensionIds: string[];
     allowDevRedirects: boolean;
@@ -157,7 +169,14 @@ function flag(v: string | undefined, fallback: boolean): boolean {
 }
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
-  const parsed = EnvSchema.safeParse(source);
+  // On Vercel, default the public origin to the project's production domain.
+  const vercelUrl = source.VERCEL_PROJECT_PRODUCTION_URL;
+  const parsed = EnvSchema.safeParse({
+    ...source,
+    PUBLIC_BASE_URL: source.PUBLIC_BASE_URL || (vercelUrl ? `https://${vercelUrl}` : undefined),
+    // Serverless filesystems are ephemeral: on Vercel, audit lines go to the platform log stream.
+    ...(source.VERCEL && source.AUDIT_LOG_PATH === undefined ? { AUDIT_LOG_PATH: "", AUDIT_LOG_STDOUT: "true" } : {}),
+  });
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  - ${i.path.join(".") || "(env)"}: ${i.message}`);
     throw new Error(`Invalid configuration:\n${issues.join("\n")}`);
@@ -186,7 +205,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
       audience: e.JWT_AUDIENCE,
     },
     dataEncryptionKey: Buffer.from(e.DATA_ENCRYPTION_KEY, "base64"),
-    oidc: {
+    oidc:
+      e.OIDC_AUTHORIZATION_ENDPOINT && e.OIDC_TOKEN_ENDPOINT && e.OIDC_CLIENT_ID
+        ? {
       authorizationEndpoint: e.OIDC_AUTHORIZATION_ENDPOINT,
       tokenEndpoint: e.OIDC_TOKEN_ENDPOINT,
       userinfoEndpoint: e.OIDC_USERINFO_ENDPOINT,
@@ -198,7 +219,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
       scopes: e.OIDC_SCOPES,
       roleClaim: e.OIDC_ROLE_CLAIM,
       defaultRole: e.DEFAULT_ACTOR_ROLE,
-    },
+          }
+        : null,
+    databaseUrl: e.DATABASE_URL || undefined,
     redirects: {
       allowedExtensionIds: e.ALLOWED_EXTENSION_IDS,
       allowDevRedirects: flag(e.ALLOW_DEV_REDIRECTS, e.NODE_ENV !== "production"),

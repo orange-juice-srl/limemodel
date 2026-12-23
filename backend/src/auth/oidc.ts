@@ -34,7 +34,7 @@ export class OidcClient {
   private readonly jwks?: ReturnType<typeof createRemoteJWKSet>;
 
   constructor(
-    private readonly cfg: Config["oidc"],
+    private readonly cfg: NonNullable<Config["oidc"]>,
     private readonly callbackUrl: string,
     private readonly fetchImpl: FetchLike = fetch,
   ) {

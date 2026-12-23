@@ -26,12 +26,12 @@ function fragmentRedirect(redirectUri: string, params: Record<string, string>): 
 export function authRouter(deps: {
   config: Config;
   store: KeyValueStore;
-  oidc: OidcClient;
+  oidc: OidcClient | null;
   sessions: SessionManager;
   vault: RedactionVault;
   requireSession: RequestHandler;
 }): Router {
-  const { config, store, oidc, sessions, vault } = deps;
+  const { config, store, sessions, vault } = deps;
   const router = Router();
 
   router.use((_req, res, next) => {
@@ -39,6 +39,14 @@ export function authRouter(deps: {
     res.setHeader("Pragma", "no-cache");
     next();
   });
+
+  if (!deps.oidc) {
+    router.use((req, res) => {
+      res.status(503).json({ error: "auth_not_configured", requestId: req.requestId });
+    });
+    return router;
+  }
+  const oidc = deps.oidc;
 
   router.get("/login", async (req, res) => {
     const redirect = validateRedirectUri(req.query.redirect_uri, config.redirects);
