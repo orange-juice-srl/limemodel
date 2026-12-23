@@ -1,0 +1,14 @@
+{
+  "name": "lime",
+  "private": true,
+  "version": "0.1.0",
+  "description": "lime: AI sensitive-data harness, OAuth relay gate and MV3 extension",
+  "workspaces": ["shared", "backend", "extension"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "npm run build -w shared && npm run build -w backend && npm run build -w extension",
+    "typecheck": "npm run build -w shared && npm run typecheck -w backend && npm run typecheck -w extension",
+    "test": "npm run build -w shared && npm test -w backend && npm test -w extension",
+    "dev:backend": "npm run build -w shared && npm run dev -w backend"
+  }
+}
